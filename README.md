@@ -4,7 +4,7 @@ ESP32-C3 SuperMini firmware for a 210-LED WS2812B (NeoPixel) strip: time-of-day 
 
 ## Setup
 1. `cp src/secrets.h.example src/secrets.h` and fill in WiFi.
-2. Wiring: strip data → GPIO 20 (`LED_PIN`), 5 V PSU straight to the strip, common GND. Set `MAX_MA` in `platformio.ini` to your PSU budget (default 4000 mA); full white would draw ~12.6 A.
+2. Wiring: strip data → GPIO 1 (`LED_PIN`), 5 V PSU straight to the strip, common GND. Set `MAX_MA` in `platformio.ini` to your PSU budget (default 4000 mA); full white would draw ~12.6 A.
 3. `pio run -e c3_mini -t upload` (USB). Later: `pio run -e c3_mini_ota -t upload` (WiFi).
 4. Open <http://ambiled.local> (or the IP printed on serial).
 

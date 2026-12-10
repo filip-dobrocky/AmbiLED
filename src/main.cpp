@@ -12,7 +12,7 @@
 #include "ui.h"
 
 #ifndef LED_PIN
-#define LED_PIN 20
+#define LED_PIN 1
 #endif
 #ifndef NUM_LEDS
 #define NUM_LEDS 210
