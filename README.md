@@ -18,6 +18,8 @@ ESP32-C3 SuperMini firmware for a 210-LED WS2812B (NeoPixel) strip: time-of-day 
 - `GET /state` → JSON with all settings + time, sunrise, sunset, next alarm.
 - `POST /set?key=value&…` → same JSON. Keys: `on` (0/1), `bri` (0–255), `auto` (0/1), `color` (hex `ff8040`), `anim` (`none|pulse|blobs`), `alarm` (0/1), `alarmAuto` (0/1, follow sunrise), `alarmTime` (`HH:MM`), `ramp` (1–120 min).
 
+- `POST /update` (multipart, field `firmware`) → flashes new firmware and reboots. No auth: anyone on the LAN can use it, same as the rest of the API.
+
 e.g. `curl -X POST "http://ambiled.local/set?on=1&bri=200&anim=blobs"`
 
 ## Test

@@ -2,7 +2,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
-#include <ArduinoOTA.h>
+#include <Update.h>
 #include <Preferences.h>
 #include <Adafruit_NeoPixel.h>
 #include <time.h>
@@ -182,6 +182,24 @@ void setup() {
   server.on("/", [] { server.send(200, "text/html", UI); });
   server.on("/state", sendState);
   server.on("/set", handleSet);
+  // OTA: curl -F "firmware=@firmware.bin" http://ambiled.local/update
+  server.on(
+      "/update", HTTP_POST,
+      [] {
+        bool ok = !Update.hasError();
+        server.send(ok ? 200 : 500, "text/plain", ok ? "OK, rebooting\n" : Update.errorString());
+        if (ok) {
+          delay(300);
+          ESP.restart();
+        }
+      },
+      [] {
+        HTTPUpload &u = server.upload();
+        if (u.status == UPLOAD_FILE_START) Update.begin(UPDATE_SIZE_UNKNOWN);
+        else if (u.status == UPLOAD_FILE_WRITE) Update.write(u.buf, u.currentSize);
+        else if (u.status == UPLOAD_FILE_END) Update.end(true);
+        else if (u.status == UPLOAD_FILE_ABORTED) Update.abort();
+      });
   server.begin();
 }
 
@@ -191,11 +209,8 @@ void loop() {
     netUp = true;
     MDNS.begin("ambiled");
     MDNS.addService("http", "tcp", 80);
-    ArduinoOTA.setHostname("ambiled");
-    ArduinoOTA.begin();
     Serial.printf("AmbiLED at http://%s  (http://ambiled.local)\n", WiFi.localIP().toString().c_str());
   }
-  if (netUp) ArduinoOTA.handle();
   server.handleClient();
 
   static uint32_t last = 0;
