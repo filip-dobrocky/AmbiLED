@@ -1,0 +1,206 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include <ArduinoOTA.h>
+#include <Preferences.h>
+#include <Adafruit_NeoPixel.h>
+#include <time.h>
+#include "secrets.h"
+#include "sun.h"
+#include "light.h"
+#include "ui.h"
+
+#ifndef LED_PIN
+#define LED_PIN 20
+#endif
+#ifndef NUM_LEDS
+#define NUM_LEDS 210
+#endif
+#ifndef MAX_MA
+#define MAX_MA 4000
+#endif
+#define MA_PER_CHANNEL 20  // calibration knob: WS2812B ~20 mA per channel at full
+
+const char *ANIMS[] = {"none", "pulse", "blobs"};
+
+struct Settings {
+  uint8_t on = 1, bri = 128, autoColor = 1, anim = 0;
+  uint32_t color = 0xFF8040;
+  uint8_t alarm = 1, alarmAuto = 1, ramp = 30;
+  uint16_t alarmMin = 7 * 60;
+} S;
+
+Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
+WebServer server(80);
+Preferences prefs;
+
+int sunrise = 6 * 60, sunset = 18 * 60, sunDay = -1;
+bool alarmActive = false;
+int alarmTarget = 0, alarmDoneDay = -1;
+float level = 0;  // smoothed output brightness 0..1
+
+bool timeValid(tm &t) {
+  time_t now = time(nullptr);
+  localtime_r(&now, &t);
+  return now > 1700000000;
+}
+
+float nowMinutes(tm &t) { return t.tm_hour * 60 + t.tm_min + t.tm_sec / 60.f; }
+
+int alarmTime() { return S.alarmAuto ? sunrise : S.alarmMin; }
+
+void save() { prefs.putBytes("s", &S, sizeof S); }
+
+String hhmm(int m) {
+  char b[6];
+  snprintf(b, sizeof b, "%02d:%02d", m / 60, m % 60);
+  return b;
+}
+
+void sendState() {
+  tm t;
+  bool ok = timeValid(t);
+  char b[512];
+  snprintf(b, sizeof b,
+           "{\"on\":%d,\"bri\":%d,\"auto\":%d,\"color\":\"%06lx\",\"anim\":\"%s\","
+           "\"alarm\":%d,\"alarmAuto\":%d,\"alarmTime\":\"%s\",\"ramp\":%d,"
+           "\"synced\":%d,\"time\":\"%s\",\"sunrise\":\"%s\",\"sunset\":\"%s\","
+           "\"nextAlarm\":\"%s\",\"alarmActive\":%d,\"kelvin\":%d}",
+           S.on, S.bri, S.autoColor, (unsigned long)S.color, ANIMS[S.anim], S.alarm, S.alarmAuto,
+           hhmm(S.alarmMin).c_str(), S.ramp, ok, ok ? hhmm(t.tm_hour * 60 + t.tm_min).c_str() : "--:--",
+           hhmm(sunrise).c_str(), hhmm(sunset).c_str(), hhmm(alarmTime()).c_str(), alarmActive,
+           (int)autoKelvin(ok ? t.tm_hour * 60 + t.tm_min : 720, sunset));
+  server.send(200, "application/json", b);
+}
+
+void handleSet() {
+  auto has = [](const char *k) { return server.hasArg(k); };
+  auto num = [](const char *k) { return server.arg(k).toInt(); };
+  if (has("on")) S.on = num("on") != 0;
+  if (has("bri")) S.bri = constrain(num("bri"), 0, 255);
+  if (has("auto")) S.autoColor = num("auto") != 0;
+  if (has("color")) S.color = strtoul(server.arg("color").c_str() + (server.arg("color")[0] == '#'), nullptr, 16) & 0xFFFFFF;
+  if (has("anim"))
+    for (int i = 0; i < 3; i++)
+      if (server.arg("anim") == ANIMS[i]) S.anim = i;
+  if (has("alarm")) S.alarm = num("alarm") != 0;
+  if (has("alarmAuto")) S.alarmAuto = num("alarmAuto") != 0;
+  if (has("alarmTime")) {
+    String a = server.arg("alarmTime");
+    int h = a.toInt(), m = a.substring(a.indexOf(':') + 1).toInt();
+    if (a.indexOf(':') > 0 && h >= 0 && h < 24 && m >= 0 && m < 60) S.alarmMin = h * 60 + m;
+  }
+  if (has("ramp")) S.ramp = constrain(num("ramp"), 1, 120);
+  alarmActive = false;  // any interaction ends a running alarm
+  save();
+  sendState();
+}
+
+// Updates alarm state; returns ramp progress 0..1 while active, -1 otherwise.
+float updateAlarm(tm &t) {
+  int day = t.tm_yday;
+  float now = nowMinutes(t);
+  int target = alarmTime();
+  if (!alarmActive && S.alarm && !S.on && alarmDoneDay != day && now >= target - S.ramp && now < target) {
+    alarmActive = true;
+    alarmTarget = target;
+    alarmDoneDay = day;
+  }
+  if (!alarmActive) return -1;
+  if (now > alarmTarget + 30 || now < alarmTarget - S.ramp) {  // 30 min hold after target
+    alarmActive = false;
+    return -1;
+  }
+  return constrain((now - (alarmTarget - S.ramp)) / S.ramp, 0.f, 1.f);
+}
+
+void render() {
+  tm t;
+  bool ok = timeValid(t);
+  if (ok && t.tm_yday != sunDay) {
+    float tz = t.tm_isdst > 0 ? 2 : 1;
+    int r = sunEvent(t.tm_yday, true, tz), s = sunEvent(t.tm_yday, false, tz);
+    if (r >= 0 && s >= 0) sunrise = r, sunset = s;
+    sunDay = t.tm_yday;
+  }
+  int m = ok ? t.tm_hour * 60 + t.tm_min : 720;
+  float p = ok ? updateAlarm(t) : -1;
+
+  RGB base;
+  float target;
+  uint8_t anim = S.anim;
+  if (p >= 0) {
+    base = kelvinToRGB(alarmKelvin(p));
+    target = alarmLevel(p);
+    anim = 0;
+  } else {
+    base = S.autoColor ? autoColor(m, sunset)
+                       : RGB{(S.color >> 16 & 255) / 255.f, (S.color >> 8 & 255) / 255.f, (S.color & 255) / 255.f};
+    target = S.on ? powf(S.bri / 255.f, 2.2f) : 0;
+  }
+  level += (target - level) * 0.05f;
+
+  static RGB px[NUM_LEDS];
+  float secs = millis() / 1000.f, total = 0;
+  for (int i = 0; i < NUM_LEDS; i++) {
+    float f = 1;
+    if (anim == 1) f = 0.55f + 0.45f * sinf(secs * 2 * PI / 6);
+    if (anim == 2) {
+      f = 0.12f;
+      for (int b = 0; b < 4; b++) {
+        float c = fmodf(secs * (3 + 2.3f * b) + b * NUM_LEDS / 4.f, NUM_LEDS);
+        float d = fabsf(i - c);
+        d = fminf(d, NUM_LEDS - d);
+        f += expf(-d * d / 60);
+      }
+      f = fminf(f, 1);
+    }
+    f *= level;
+    px[i] = {base.r * f, base.g * f, base.b * f};
+    total += px[i].r + px[i].g + px[i].b;
+  }
+  float scale = fminf(1, MAX_MA / (total * MA_PER_CHANNEL + 1e-6f));
+  for (int i = 0; i < NUM_LEDS; i++)
+    strip.setPixelColor(i, px[i].r * scale * 255 + .5f, px[i].g * scale * 255 + .5f, px[i].b * scale * 255 + .5f);
+  strip.show();
+}
+
+void setup() {
+  Serial.begin(115200);
+  strip.begin();
+  strip.show();
+  prefs.begin("ambiled");
+  if (prefs.getBytesLength("s") == sizeof S) prefs.getBytes("s", &S, sizeof S);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname("ambiled");
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);  // C3 SuperMini antenna won't associate at full power
+  configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
+
+  server.on("/", [] { server.send(200, "text/html", UI); });
+  server.on("/state", sendState);
+  server.on("/set", handleSet);
+  server.begin();
+}
+
+void loop() {
+  static bool netUp = false;
+  if (!netUp && WiFi.status() == WL_CONNECTED) {
+    netUp = true;
+    MDNS.begin("ambiled");
+    MDNS.addService("http", "tcp", 80);
+    ArduinoOTA.setHostname("ambiled");
+    ArduinoOTA.begin();
+    Serial.printf("AmbiLED at http://%s  (http://ambiled.local)\n", WiFi.localIP().toString().c_str());
+  }
+  if (netUp) ArduinoOTA.handle();
+  server.handleClient();
+
+  static uint32_t last = 0;
+  if (millis() - last >= 20) {
+    last = millis();
+    render();
+  }
+}

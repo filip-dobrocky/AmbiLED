@@ -1,0 +1,45 @@
+#pragma once
+
+const char UI[] = R"HTML(<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AmbiLED</title>
+<style>
+body{font:16px system-ui,sans-serif;background:#111;color:#eee;max-width:420px;margin:auto;padding:16px}
+h1{font-size:1.4em;margin:.2em 0}fieldset{border:1px solid #333;border-radius:8px;margin:12px 0;padding:10px 14px}
+legend{color:#aaa}label{display:flex;justify-content:space-between;align-items:center;margin:8px 0;gap:12px}
+input[type=range]{flex:1}button{font-size:1.1em;width:100%;padding:12px;border-radius:8px;border:0}
+#st{color:#999;font-size:.9em;line-height:1.5}
+</style></head><body>
+<h1>AmbiLED</h1>
+<button id="power"></button>
+<fieldset><legend>Light</legend>
+<label>Brightness <input type="range" id="bri" min="1" max="255"></label>
+<label>Auto colour (time of day) <input type="checkbox" id="auto"></label>
+<label>Colour <input type="color" id="color"></label>
+<label>Animation <select id="anim"><option>none</option><option>pulse</option><option>blobs</option></select></label>
+</fieldset>
+<fieldset><legend>Wake-up light</legend>
+<label>Enabled <input type="checkbox" id="alarm"></label>
+<label>At sunrise <input type="checkbox" id="alarmAuto"></label>
+<label>Time <input type="time" id="alarmTime"></label>
+<label>Ramp (min) <input type="number" id="ramp" min="1" max="120" style="width:5em"></label>
+</fieldset>
+<div id="st"></div>
+<script>
+const $=id=>document.getElementById(id);let S={};
+function show(s){S=s;
+ $('power').textContent=s.on?'Turn off':'Turn on';$('power').style.background=s.on?'#fc8':'#444';
+ for(const k of['bri','anim','alarmTime','ramp'])if(document.activeElement!==$(k))$(k).value=s[k];
+ if(document.activeElement!==$('color'))$('color').value='#'+s.color;
+ for(const k of['auto','alarm','alarmAuto'])$(k).checked=!!s[k];
+ $('color').disabled=!!s.auto;$('alarmTime').disabled=!!s.alarmAuto;
+ $('st').innerHTML=(s.synced?'Time '+s.time:'Time not synced')+' &middot; '+s.kelvin+' K<br>Sunrise '+s.sunrise+
+  ' &middot; sunset '+s.sunset+'<br>'+(s.alarmActive?'<b>Wake-up running</b>':s.alarm?'Next wake-up '+s.nextAlarm:'Wake-up off');}
+const set=q=>fetch('/set?'+q,{method:'POST'}).then(r=>r.json()).then(show);
+const val=e=>e.type=='checkbox'?+e.checked:encodeURIComponent(e.value);
+for(const k of['bri','auto','color','anim','alarm','alarmAuto','alarmTime','ramp'])
+ $(k).addEventListener('change',e=>set(k+'='+val(e.target)));
+$('power').onclick=()=>set('on='+(S.on?0:1));
+const poll=()=>fetch('/state').then(r=>r.json()).then(show).catch(()=>$('st').textContent='Offline');
+poll();setInterval(poll,5000);
+</script></body></html>)HTML";
