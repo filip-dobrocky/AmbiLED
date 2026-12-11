@@ -15,7 +15,7 @@
 #define LED_PIN 1
 #endif
 #ifndef NUM_LEDS
-#define NUM_LEDS 210
+#define NUM_LEDS 220
 #endif
 #ifndef MAX_MA
 #define MAX_MA 4000
@@ -29,6 +29,8 @@ struct Settings {
   uint32_t color = 0xFF8040;
   uint8_t alarm = 1, alarmAuto = 1, ramp = 30;
   uint16_t alarmMin = 7 * 60;
+  uint8_t stayOn = 1, offAfter = 0, nightOff = 1;
+  uint16_t offAfterMin = 60, nightOffMin = 0;
 } S;
 
 Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
@@ -36,7 +38,7 @@ WebServer server(80);
 Preferences prefs;
 
 int sunrise = 6 * 60, sunset = 18 * 60, sunDay = -1;
-bool alarmActive = false;
+bool alarmActive = false, autoOffPending = false;
 int alarmTarget = 0, alarmDoneDay = -1;
 float level = 0;  // smoothed output brightness 0..1
 
@@ -52,6 +54,12 @@ int alarmTime() { return S.alarmAuto ? sunrise : S.alarmMin; }
 
 void save() { prefs.putBytes("s", &S, sizeof S); }
 
+// "HH:MM" -> minutes, -1 if invalid
+int parseHHMM(const String &a) {
+  int c = a.indexOf(':'), h = a.toInt(), m = a.substring(c + 1).toInt();
+  return c > 0 && h >= 0 && h < 24 && m >= 0 && m < 60 ? h * 60 + m : -1;
+}
+
 String hhmm(int m) {
   char b[6];
   snprintf(b, sizeof b, "%02d:%02d", m / 60, m % 60);
@@ -61,14 +69,16 @@ String hhmm(int m) {
 void sendState() {
   tm t;
   bool ok = timeValid(t);
-  char b[512];
+  char b[768];
   snprintf(b, sizeof b,
            "{\"on\":%d,\"bri\":%d,\"auto\":%d,\"color\":\"%06lx\",\"anim\":\"%s\","
            "\"alarm\":%d,\"alarmAuto\":%d,\"alarmTime\":\"%s\",\"ramp\":%d,"
+           "\"stayOn\":%d,\"offAfter\":%d,\"offAfterMin\":%d,\"nightOff\":%d,\"nightOffTime\":\"%s\","
            "\"synced\":%d,\"time\":\"%s\",\"sunrise\":\"%s\",\"sunset\":\"%s\","
            "\"nextAlarm\":\"%s\",\"alarmActive\":%d,\"kelvin\":%d}",
            S.on, S.bri, S.autoColor, (unsigned long)S.color, ANIMS[S.anim], S.alarm, S.alarmAuto,
-           hhmm(S.alarmMin).c_str(), S.ramp, ok, ok ? hhmm(t.tm_hour * 60 + t.tm_min).c_str() : "--:--",
+           hhmm(S.alarmMin).c_str(), S.ramp, S.stayOn, S.offAfter, S.offAfterMin, S.nightOff,
+           hhmm(S.nightOffMin).c_str(), ok, ok ? hhmm(t.tm_hour * 60 + t.tm_min).c_str() : "--:--",
            hhmm(sunrise).c_str(), hhmm(sunset).c_str(), hhmm(alarmTime()).c_str(), alarmActive,
            (int)autoKelvin(ok ? t.tm_hour * 60 + t.tm_min : 720, sunset));
   server.send(200, "application/json", b);
@@ -77,7 +87,7 @@ void sendState() {
 void handleSet() {
   auto has = [](const char *k) { return server.hasArg(k); };
   auto num = [](const char *k) { return server.arg(k).toInt(); };
-  if (has("on")) S.on = num("on") != 0;
+  if (has("on")) S.on = num("on") != 0, autoOffPending = false;
   if (has("bri")) S.bri = constrain(num("bri"), 0, 255);
   if (has("auto")) S.autoColor = num("auto") != 0;
   if (has("color")) S.color = strtoul(server.arg("color").c_str() + (server.arg("color")[0] == '#'), nullptr, 16) & 0xFFFFFF;
@@ -86,12 +96,13 @@ void handleSet() {
       if (server.arg("anim") == ANIMS[i]) S.anim = i;
   if (has("alarm")) S.alarm = num("alarm") != 0;
   if (has("alarmAuto")) S.alarmAuto = num("alarmAuto") != 0;
-  if (has("alarmTime")) {
-    String a = server.arg("alarmTime");
-    int h = a.toInt(), m = a.substring(a.indexOf(':') + 1).toInt();
-    if (a.indexOf(':') > 0 && h >= 0 && h < 24 && m >= 0 && m < 60) S.alarmMin = h * 60 + m;
-  }
+  if (has("alarmTime") && parseHHMM(server.arg("alarmTime")) >= 0) S.alarmMin = parseHHMM(server.arg("alarmTime"));
   if (has("ramp")) S.ramp = constrain(num("ramp"), 1, 120);
+  if (has("stayOn")) S.stayOn = num("stayOn") != 0;
+  if (has("offAfter")) S.offAfter = num("offAfter") != 0;
+  if (has("offAfterMin")) S.offAfterMin = constrain(num("offAfterMin"), 1, 600);
+  if (has("nightOff")) S.nightOff = num("nightOff") != 0;
+  if (has("nightOffTime") && parseHHMM(server.arg("nightOffTime")) >= 0) S.nightOffMin = parseHHMM(server.arg("nightOffTime"));
   alarmActive = false;  // any interaction ends a running alarm
   save();
   sendState();
@@ -108,6 +119,13 @@ float updateAlarm(tm &t) {
     alarmDoneDay = day;
   }
   if (!alarmActive) return -1;
+  if (S.stayOn && now >= alarmTarget) {  // hand over to normal light
+    alarmActive = false;
+    S.on = 1;
+    autoOffPending = true;
+    save();
+    return -1;
+  }
   if (now > alarmTarget + 30 || now < alarmTarget - S.ramp) {  // 30 min hold after target
     alarmActive = false;
     return -1;
@@ -126,6 +144,16 @@ void render() {
   }
   int m = ok ? t.tm_hour * 60 + t.tm_min : 720;
   float p = ok ? updateAlarm(t) : -1;
+  static int nightOffDay = -1;
+  if (ok && S.nightOff && m == S.nightOffMin && nightOffDay != t.tm_yday) {
+    nightOffDay = t.tm_yday;
+    if (S.on) S.on = 0, save();
+  }
+  if (ok && autoOffPending && S.offAfter && m >= alarmTarget + S.offAfterMin) {
+    autoOffPending = false;
+    S.on = 0;
+    save();
+  }
 
   RGB base;
   float target;

@@ -23,21 +23,28 @@ input[type=range]{flex:1}button{font-size:1.1em;width:100%;padding:12px;border-r
 <label>At sunrise <input type="checkbox" id="alarmAuto"></label>
 <label>Time <input type="time" id="alarmTime"></label>
 <label>Ramp (min) <input type="number" id="ramp" min="1" max="120" style="width:5em"></label>
+<label>Stay on afterwards <input type="checkbox" id="stayOn"></label>
+<label>Then turn off <input type="checkbox" id="offAfter"></label>
+<label>&hellip; after (min) <input type="number" id="offAfterMin" min="1" max="600" style="width:5em"></label>
+</fieldset>
+<fieldset><legend>Evening</legend>
+<label>Turn off at night <input type="checkbox" id="nightOff"></label>
+<label>Time <input type="time" id="nightOffTime"></label>
 </fieldset>
 <div id="st"></div>
 <script>
 const $=id=>document.getElementById(id);let S={};
 function show(s){S=s;
  $('power').textContent=s.on?'Turn off':'Turn on';$('power').style.background=s.on?'#fc8':'#444';
- for(const k of['bri','anim','alarmTime','ramp'])if(document.activeElement!==$(k))$(k).value=s[k];
+ for(const k of['bri','anim','alarmTime','ramp','offAfterMin','nightOffTime'])if(document.activeElement!==$(k))$(k).value=s[k];
  if(document.activeElement!==$('color'))$('color').value='#'+s.color;
- for(const k of['auto','alarm','alarmAuto'])$(k).checked=!!s[k];
- $('color').disabled=!!s.auto;$('alarmTime').disabled=!!s.alarmAuto;
+ for(const k of['auto','alarm','alarmAuto','stayOn','offAfter','nightOff'])$(k).checked=!!s[k];
+ $('color').disabled=!!s.auto;$('alarmTime').disabled=!!s.alarmAuto;$('offAfter').disabled=!s.stayOn;$('offAfterMin').disabled=!(s.stayOn&&s.offAfter);$('nightOffTime').disabled=!s.nightOff;
  $('st').innerHTML=(s.synced?'Time '+s.time:'Time not synced')+' &middot; '+s.kelvin+' K<br>Sunrise '+s.sunrise+
   ' &middot; sunset '+s.sunset+'<br>'+(s.alarmActive?'<b>Wake-up running</b>':s.alarm?'Next wake-up '+s.nextAlarm:'Wake-up off');}
 const set=q=>fetch('/set?'+q,{method:'POST'}).then(r=>r.json()).then(show);
 const val=e=>e.type=='checkbox'?+e.checked:encodeURIComponent(e.value);
-for(const k of['bri','auto','color','anim','alarm','alarmAuto','alarmTime','ramp'])
+for(const k of['bri','auto','color','anim','alarm','alarmAuto','alarmTime','ramp','stayOn','offAfter','offAfterMin','nightOff','nightOffTime'])
  $(k).addEventListener('change',e=>set(k+'='+val(e.target)));
 $('power').onclick=()=>set('on='+(S.on?0:1));
 const poll=()=>fetch('/state').then(r=>r.json()).then(show).catch(()=>$('st').textContent='Offline');
