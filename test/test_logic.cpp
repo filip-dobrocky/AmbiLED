@@ -18,10 +18,13 @@ int main() {
   near(sunEvent(354, false, 1), 15 * 60 + 57, "Dec21 set");
 
   int set = 16 * 60;
-  RGB morning = autoColor(7 * 60, set), evening = autoColor(20 * 60, set);
-  assert(morning.b > 0.9f);
-  assert(evening.b == 0);
-  assert(autoColor(17 * 60, 17 * 60).b == 0);
+  const uint32_t MORNING = 0xFFFEFA, EVENING = 0xFF9000;
+  assert(autoColor(7 * 60, set, MORNING, EVENING).b > 0.9f);
+  assert(autoColor(set, set, MORNING, EVENING).b == 0);       // no blue from sunset
+  assert(autoColor(23 * 60, set, MORNING, EVENING).b == 0);
+  assert(autoColor(3 * 60, set, MORNING, EVENING).b == 0);
+  float mid = autoColor(13 * 60, set, MORNING, EVENING).b;     // afternoon blends
+  assert(mid > 0 && mid < 0.98f);
   assert(alarmLevel(0) == 0 && alarmLevel(1) == 1);
   puts("ok");
 }

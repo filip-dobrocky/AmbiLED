@@ -9,7 +9,7 @@ ESP32-C3 SuperMini firmware for a 220-LED WS2812B (NeoPixel) strip: time-of-day 
 4. Open <http://ambiled.local> (or the IP printed on serial).
 
 ## Behaviour
-- **Auto colour**: 1800 K at night → 6500 K from 05:00 → 4500 K an hour before sunset → 2700 K at sunset (blue off) → 1900 K.
+- **Auto colour**: blends two settable colours, `morning` (default #FFFEFA, ~6500 K) and `evening` (default #FF9000, warm with no blue). Pure morning 05:00–11:00, easing toward evening through the afternoon (60 % morning an hour before sunset), pure evening from sunset through the night.
 - **Animations**: none, pulse (slow breathing), blobs (drifting soft spots).
 - **Wake-up light** (on by default): ramps from dim orange to bright cold white over `ramp` minutes ending at today's sunrise (or a fixed time), then (default) stays on as normal light; optionally turns off `offAfterMin` minutes after the alarm. With "stay on" disabled it holds 30 min and fades out. Only runs while the strip is off; any change from the UI stops it.
 - **Night off** (on by default): turns the strip off at `nightOffTime` (default 00:00).
@@ -17,7 +17,7 @@ ESP32-C3 SuperMini firmware for a 220-LED WS2812B (NeoPixel) strip: time-of-day 
 
 ## API
 - `GET /state` → JSON with all settings + time, sunrise, sunset, next alarm.
-- `POST /set?key=value&…` → same JSON. Keys: `on` (0/1), `bri` (0–255), `auto` (0/1), `color` (hex `ff8040`), `anim` (`none|pulse|blobs`), `alarm` (0/1), `alarmAuto` (0/1, follow sunrise), `alarmTime` (`HH:MM`), `ramp` (1–120 min), `stayOn` (0/1), `offAfter` (0/1), `offAfterMin` (1–600), `nightOff` (0/1), `nightOffTime` (`HH:MM`).
+- `POST /set?key=value&…` → same JSON. Keys: `on` (0/1), `bri` (0–255), `auto` (0/1), `color` (hex `ff8040`), `morning` (hex), `evening` (hex), `anim` (`none|pulse|blobs`), `alarm` (0/1), `alarmAuto` (0/1, follow sunrise), `alarmTime` (`HH:MM`), `ramp` (1–120 min), `stayOn` (0/1), `offAfter` (0/1), `offAfterMin` (1–600), `nightOff` (0/1), `nightOffTime` (`HH:MM`). `preview=<hex>` alone shows a colour for 5 s without saving (the UI sends it while you drag a colour picker).
 
 - `POST /update` (multipart, field `firmware`) → flashes new firmware and reboots. No auth: anyone on the LAN can use it, same as the rest of the API.
 

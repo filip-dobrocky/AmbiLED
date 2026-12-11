@@ -15,20 +15,23 @@ inline RGB kelvinToRGB(float k) {
   return {r / 255, g / 255, b / 255};
 }
 
-// Colour temperature for a minute of day: cold morning, neutral day, warm evening.
-// Evening is anchored to sunset; night stays at candle light.
-inline float autoKelvin(int m, int sunset) {
-  const int x[] = {0, 240, 300, 660, sunset - 60, sunset, sunset + 90, 1440};
-  const float k[] = {1800, 1800, 6500, 6500, 4500, 2700, 1900, 1800};
-  for (int i = 1; i < 8; i++)
-    if (m < x[i]) return k[i - 1] + (k[i] - k[i - 1]) * (m - x[i - 1]) / float(x[i] - x[i - 1]);
-  return 1800;
+inline RGB hexToRGB(uint32_t c) { return {(c >> 16 & 255) / 255.f, (c >> 8 & 255) / 255.f, (c & 255) / 255.f}; }
+
+// Share of the morning colour for a minute of day (rest is evening colour):
+// full morning 05:00-11:00, easing toward evening through the afternoon,
+// pure evening colour from sunset through the night.
+inline float autoMix(int m, int sunset) {
+  const int x[] = {0, 240, 300, 660, sunset - 60, sunset, 1440};
+  const float w[] = {0, 0, 1, 1, 0.6f, 0, 0};
+  for (int i = 1; i < 7; i++)
+    if (m < x[i]) return w[i - 1] + (w[i] - w[i - 1]) * (m - x[i - 1]) / float(x[i] - x[i - 1]);
+  return 0;
 }
 
-inline RGB autoColor(int m, int sunset) {
-  RGB c = kelvinToRGB(autoKelvin(m, sunset));
-  if (m >= sunset || m < 240) c.b = 0;  // no blue light after sunset
-  return c;
+inline RGB autoColor(int m, int sunset, uint32_t morning, uint32_t evening) {
+  float w = autoMix(m, sunset);
+  RGB a = hexToRGB(morning), b = hexToRGB(evening);
+  return {b.r + (a.r - b.r) * w, b.g + (a.g - b.g) * w, b.b + (a.b - b.b) * w};
 }
 
 // Wake-up ramp, p = 0..1: deep orange and dim -> cold and bright.

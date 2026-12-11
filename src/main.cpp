@@ -31,6 +31,8 @@ struct Settings {
   uint16_t alarmMin = 7 * 60;
   uint8_t stayOn = 1, offAfter = 0, nightOff = 1;
   uint16_t offAfterMin = 60, nightOffMin = 0;
+  uint32_t morning = 0xFFFEFA, evening = 0xFF9000;  // ~6500 K / ~2100 K without blue
+  // append-only: older saved blobs load as a prefix, new fields keep defaults
 } S;
 
 Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
@@ -40,6 +42,8 @@ Preferences prefs;
 int sunrise = 6 * 60, sunset = 18 * 60, sunDay = -1;
 bool alarmActive = false, autoOffPending = false;
 int alarmTarget = 0, alarmDoneDay = -1;
+RGB previewColor;
+uint32_t previewUntil = 0;  // millis() deadline for showing a picked colour
 float level = 0;  // smoothed output brightness 0..1
 
 bool timeValid(tm &t) {
@@ -75,12 +79,13 @@ void sendState() {
            "\"alarm\":%d,\"alarmAuto\":%d,\"alarmTime\":\"%s\",\"ramp\":%d,"
            "\"stayOn\":%d,\"offAfter\":%d,\"offAfterMin\":%d,\"nightOff\":%d,\"nightOffTime\":\"%s\","
            "\"synced\":%d,\"time\":\"%s\",\"sunrise\":\"%s\",\"sunset\":\"%s\","
-           "\"nextAlarm\":\"%s\",\"alarmActive\":%d,\"kelvin\":%d}",
+           "\"nextAlarm\":\"%s\",\"alarmActive\":%d,\"morning\":\"%06lx\",\"evening\":\"%06lx\",\"mix\":%d}",
            S.on, S.bri, S.autoColor, (unsigned long)S.color, ANIMS[S.anim], S.alarm, S.alarmAuto,
            hhmm(S.alarmMin).c_str(), S.ramp, S.stayOn, S.offAfter, S.offAfterMin, S.nightOff,
            hhmm(S.nightOffMin).c_str(), ok, ok ? hhmm(t.tm_hour * 60 + t.tm_min).c_str() : "--:--",
            hhmm(sunrise).c_str(), hhmm(sunset).c_str(), hhmm(alarmTime()).c_str(), alarmActive,
-           (int)autoKelvin(ok ? t.tm_hour * 60 + t.tm_min : 720, sunset));
+           (unsigned long)S.morning, (unsigned long)S.evening,
+           (int)lroundf(100 * autoMix(ok ? t.tm_hour * 60 + t.tm_min : 720, sunset)));
   server.send(200, "application/json", b);
 }
 
@@ -90,7 +95,16 @@ void handleSet() {
   if (has("on")) S.on = num("on") != 0, autoOffPending = false;
   if (has("bri")) S.bri = constrain(num("bri"), 0, 255);
   if (has("auto")) S.autoColor = num("auto") != 0;
-  if (has("color")) S.color = strtoul(server.arg("color").c_str() + (server.arg("color")[0] == '#'), nullptr, 16) & 0xFFFFFF;
+  auto hex = [](const char *k) { return strtoul(server.arg(k).c_str() + (server.arg(k)[0] == '#'), nullptr, 16) & 0xFFFFFF; };
+  auto preview = [](uint32_t c) { previewColor = hexToRGB(c), previewUntil = millis() + 5000; };
+  if (has("preview")) {  // live picker colour, not saved
+    preview(hex("preview"));
+    server.send(204);
+    return;
+  }
+  if (has("color")) preview(S.color = hex("color"));
+  if (has("morning")) preview(S.morning = hex("morning"));
+  if (has("evening")) preview(S.evening = hex("evening"));
   if (has("anim"))
     for (int i = 0; i < 3; i++)
       if (server.arg("anim") == ANIMS[i]) S.anim = i;
@@ -163,9 +177,13 @@ void render() {
     target = alarmLevel(p);
     anim = 0;
   } else {
-    base = S.autoColor ? autoColor(m, sunset)
-                       : RGB{(S.color >> 16 & 255) / 255.f, (S.color >> 8 & 255) / 255.f, (S.color & 255) / 255.f};
+    base = S.autoColor ? autoColor(m, sunset, S.morning, S.evening) : hexToRGB(S.color);
     target = S.on ? powf(S.bri / 255.f, 2.2f) : 0;
+    if ((int32_t)(previewUntil - millis()) > 0) {  // shown even when the strip is off
+      base = previewColor;
+      target = powf(max<int>(S.bri, 60) / 255.f, 2.2f);
+      anim = 0;
+    }
   }
   level += (target - level) * 0.05f;
 
@@ -199,7 +217,8 @@ void setup() {
   strip.begin();
   strip.show();
   prefs.begin("ambiled");
-  if (prefs.getBytesLength("s") == sizeof S) prefs.getBytes("s", &S, sizeof S);
+  size_t n = prefs.getBytesLength("s");
+  if (n && n <= sizeof S) prefs.getBytes("s", &S, n);
 
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("ambiled");
