@@ -1,28 +1,122 @@
 # AmbiLED
 
-ESP32-C3 SuperMini firmware for a 220-LED WS2812B (NeoPixel) strip: time-of-day colour temperature (cold mornings, no blue after sunset), animations, and a sunrise wake-up light for Brno. Controlled from a web page the board serves itself.
+Firmware for an ESP32-C3 driving a WS2812B / NeoPixel LED strip as room lighting:
+
+- **Follows the time of day**: cold light in the morning, warm light with no blue after sunset. Sunrise and sunset are calculated on the device for your location.
+- **Sunrise wake-up light**: fades in from dim orange to bright cold white, timed to sunrise or to a fixed time.
+- **Brightness, fixed colours and gentle animations** (pulse, drifting blobs).
+- **Automatic turn-off** at night, a set number of hours before wake-up, or after waking.
+- **Web UI and JSON API** served by the board itself at `http://ambiled.local`. No cloud, no app, no account.
+- **Updates over WiFi** after the first USB flash.
+
+Built and tested on an ESP32-C3 SuperMini with a 220-LED strip. Other ESP32-C3 boards should work with a different pin.
+
+## Hardware
+
+- An ESP32-C3 board, e.g. ESP32-C3 SuperMini.
+- A WS2812B (GRB, 800 kHz) LED strip.
+- A 5 V power supply sized for the strip. At full white each LED draws about 60 mA, so 220 LEDs can draw about 13 A.
+
+Wiring:
+- Strip data → `LED_PIN` (GPIO 1 by default). A 300–500 Ω series resistor on the data line is recommended.
+- Feed the strip's 5 V straight from the power supply, not through the board. For long strips, feed power at both ends.
+- Connect the board's GND to the strip's GND.
+
+The firmware limits the total current to `MAX_MA` by scaling brightness down, so a smaller supply is fine. Set `MAX_MA` to your supply's rating, minus some headroom.
 
 ## Setup
-1. `cp src/secrets.h.example src/secrets.h` and fill in WiFi.
-2. Wiring: strip data → GPIO 1 (`LED_PIN`), 5 V PSU straight to the strip, common GND. Set `MAX_MA` in `platformio.ini` to your PSU budget (default 4000 mA); full white would draw ~13 A.
-3. `pio run -e c3_mini -t upload` (USB). Later: `pio run -e c3_mini_ota -t upload` (WiFi).
-4. Open <http://ambiled.local> (or the IP printed on serial).
 
-## Behaviour
-- **Auto colour**: blends two settable colours, `morning` (default #FFFEFA, ~6500 K) and `evening` (default #FF9000, warm with no blue). Pure morning 05:00–11:00, easing toward evening through the afternoon (60 % morning an hour before sunset), pure evening from sunset through the night.
-- **Animations**: none, pulse (slow breathing), blobs (drifting soft spots).
-- **Wake-up light** (on by default): ramps from dim orange to bright cold white over `ramp` minutes ending at today's sunrise (or a fixed time), then (default) stays on as normal light; optionally turns off `offAfterMin` minutes after the alarm. With "stay on" disabled it holds 30 min and fades out. Only runs while the strip is off; any change from the UI stops it.
-- **Night off** (on by default): turns the strip off at `nightOffTime` (default 00:00).
-- **Off before wake-up** (on by default, needs the alarm enabled): turns the strip off `offBeforeH` hours (default 8) before the next wake-up time. Both turn-offs fire once a day; turning the light back on afterwards sticks.
-- Settings persist in NVS. Time via NTP, Europe/Prague time zone.
+Requires [PlatformIO](https://platformio.org/).
+
+1. Copy `src/secrets.h.example` to `src/secrets.h` and enter your WiFi name and password. This file is git-ignored.
+2. Edit the `build_flags` in `platformio.ini`:
+
+   | Flag | Meaning | Default |
+   |------|---------|---------|
+   | `LED_PIN` | GPIO for the strip's data line | `1` |
+   | `NUM_LEDS` | number of LEDs | `220` |
+   | `MAX_MA` | current budget for the strip, mA | `4000` |
+   | `LATITUDE`, `LONGITUDE` | your location, for sunrise/sunset | Brno, CZ |
+   | `TZ_INFO` | POSIX time zone string ([list](https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv)) | `Europe/Prague` |
+
+3. Connect the board over USB and flash it:
+   ```
+   pio run -e c3_mini -t upload
+   ```
+4. Open `http://ambiled.local`, or the IP address printed on the serial monitor (`pio device monitor`).
+
+Later updates can go over WiFi:
+```
+pio run -e c3_mini_ota -t upload
+```
+
+If the board won't join WiFi: some ESP32-C3 SuperMini boards have a weak antenna design and only connect at reduced transmit power. The firmware already uses 8.5 dBm; see `WiFi.setTxPower` in `src/main.cpp`.
+
+## How it works
+
+**Auto colour.** Blends two colours you choose in the UI:
+- *Morning* (default `#FFFEFA`, about 6500 K): used alone from 05:00 to 11:00.
+- *Through the afternoon*: eases toward the evening colour, reaching 60 % morning an hour before sunset.
+- *Evening* (default `#FF9000`, warm, with no blue): used alone from sunset through the night.
+
+Dragging a colour picker in the UI shows that colour on the strip for 5 s, even when the strip is off.
+
+**Fixed colour.** Turn auto colour off to use a single colour.
+
+**Animations.** None, pulse (slow breathing), or blobs (soft spots drifting along the strip).
+
+**Wake-up light** (on by default):
+- Over `ramp` minutes (default 30), fades from dim orange to bright cold white, reaching full brightness at today's sunrise, or at a fixed time if you set one.
+- *Stay on afterwards* (on by default): the light then carries on as normal lighting. With this off, it holds for 30 minutes and fades out.
+- *Then turn off* (off by default): switches the light off a set number of minutes after the wake-up time.
+- It only starts while the strip is off. Any change in the UI stops a running wake-up.
+
+**Automatic turn-off.** Each fires once a day. If you turn the light back on afterwards, it stays on.
+- *Night off* (on by default): at a fixed time, default 00:00.
+- *Off before wake-up* (on by default, needs the wake-up light enabled): a set number of hours before the next wake-up, default 8.
+
+**Saved settings.** All settings are saved on the board and survive reboots and firmware updates. Time comes from NTP (`pool.ntp.org`). Until the first sync, the alarm and timers don't run and auto colour uses its noon colour.
 
 ## API
-- `GET /state` → JSON with all settings + time, sunrise, sunset, next alarm.
-- `POST /set?key=value&…` → same JSON. Keys: `on` (0/1), `bri` (0–255), `auto` (0/1), `color` (hex `ff8040`), `morning` (hex), `evening` (hex), `anim` (`none|pulse|blobs`), `alarm` (0/1), `alarmAuto` (0/1, follow sunrise), `alarmTime` (`HH:MM`), `ramp` (1–120 min), `stayOn` (0/1), `offAfter` (0/1), `offAfterMin` (1–600), `nightOff` (0/1), `nightOffTime` (`HH:MM`), `offBefore` (0/1), `offBeforeH` (1–16 h). `preview=<hex>` alone shows a colour for 5 s without saving (the UI sends it while you drag a colour picker).
 
-- `POST /update` (multipart, field `firmware`) → flashes new firmware and reboots. No auth: anyone on the LAN can use it, same as the rest of the API.
+All endpoints are plain HTTP on port 80.
 
-e.g. `curl -X POST "http://ambiled.local/set?on=1&bri=200&anim=blobs"`
+- `GET /` → the web UI.
+- `GET /state` → JSON with all settings, plus current time, sunrise, sunset, next wake-up and whether a wake-up is running.
+- `POST /set?key=value&...` → changes any settings, saves them, and returns the same JSON as `/state`.
+- `POST /set?preview=<hex>` → shows a colour for 5 s without saving.
+- `POST /update` → flashes new firmware and reboots. Multipart upload, field `firmware`.
 
-## Test
-Sun/colour logic, host compiler: `cd test && g++ -std=c++17 -I../src test_logic.cpp -o test_logic && ./test_logic`
+`/set` keys:
+
+| Key | Values | |
+|-----|--------|--|
+| `on` | 0/1 | light on/off |
+| `bri` | 0–255 | brightness |
+| `auto` | 0/1 | auto colour by time of day |
+| `color` | hex, e.g. `ff8040` | fixed colour |
+| `morning`, `evening` | hex | auto colour endpoints |
+| `anim` | `none`, `pulse`, `blobs` | animation |
+| `alarm` | 0/1 | wake-up light enabled |
+| `alarmAuto` | 0/1 | wake up at sunrise instead of `alarmTime` |
+| `alarmTime` | `HH:MM` | fixed wake-up time |
+| `ramp` | 1–120 | wake-up fade-in, minutes |
+| `stayOn` | 0/1 | stay on after wake-up |
+| `offAfter`, `offAfterMin` | 0/1, 1–600 | turn off N minutes after wake-up |
+| `nightOff`, `nightOffTime` | 0/1, `HH:MM` | turn off at a fixed time |
+| `offBefore`, `offBeforeH` | 0/1, 1–16 | turn off N hours before wake-up |
+
+Example:
+```
+curl -X POST "http://ambiled.local/set?on=1&bri=200&anim=blobs"
+```
+
+**Security:** there is no authentication. Anyone on your local network can control the light and upload firmware. Don't expose the board to the internet.
+
+## Tests
+
+The sunrise and colour logic has a small host-side test:
+```
+cd test
+g++ -std=c++17 -I../src test_logic.cpp -o test_logic && ./test_logic
+```

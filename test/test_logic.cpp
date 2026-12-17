@@ -12,10 +12,11 @@ static void near(int got, int want, const char *what) {
 
 int main() {
   // Brno, timeanddate.com 2026
-  near(sunEvent(171, true, 2), 4 * 60 + 48, "Jun21 rise");
-  near(sunEvent(171, false, 2), 21 * 60 + 2, "Jun21 set");
-  near(sunEvent(354, true, 1), 7 * 60 + 45, "Dec21 rise");
-  near(sunEvent(354, false, 1), 15 * 60 + 57, "Dec21 set");
+  const double LAT = 49.195, LON = 16.608;
+  near(sunEvent(171, true, 2, LAT, LON), 4 * 60 + 48, "Jun21 rise");
+  near(sunEvent(171, false, 2, LAT, LON), 21 * 60 + 2, "Jun21 set");
+  near(sunEvent(354, true, 1, LAT, LON), 7 * 60 + 45, "Dec21 rise");
+  near(sunEvent(354, false, 1, LAT, LON), 15 * 60 + 57, "Dec21 set");
 
   int set = 16 * 60;
   const uint32_t MORNING = 0xFFFEFA, EVENING = 0xFF9000;

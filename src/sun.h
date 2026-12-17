@@ -1,13 +1,18 @@
 #pragma once
 #include <math.h>
 
-// Brno
-static const double LAT = 49.195, LON = 16.608;
+// Location for sunrise/sunset; set in platformio.ini (defaults: Brno, CZ)
+#ifndef LATITUDE
+#define LATITUDE 49.195
+#endif
+#ifndef LONGITUDE
+#define LONGITUDE 16.608
+#endif
 
 // Sunrise/sunset ("Almanac for Computers" algorithm, zenith 90.833deg).
 // yday: 0-based day of year, tzHours: UTC offset incl. DST.
 // Returns local minutes of day, or -1 if the sun doesn't rise/set.
-inline int sunEvent(int yday, bool rise, double tzHours, double lat = LAT, double lon = LON) {
+inline int sunEvent(int yday, bool rise, double tzHours, double lat = LATITUDE, double lon = LONGITUDE) {
   const double D = 3.14159265358979 / 180;
   double lngHour = lon / 15;
   double t = (yday + 1) + ((rise ? 6 : 18) - lngHour) / 24;

@@ -17,6 +17,9 @@
 #ifndef NUM_LEDS
 #define NUM_LEDS 220
 #endif
+#ifndef TZ_INFO
+#define TZ_INFO "CET-1CEST,M3.5.0,M10.5.0/3"  // POSIX TZ string, Europe/Prague
+#endif
 #ifndef MAX_MA
 #define MAX_MA 4000
 #endif
@@ -156,7 +159,11 @@ void render() {
   tm t;
   bool ok = timeValid(t);
   if (ok && t.tm_yday != sunDay) {
-    float tz = t.tm_isdst > 0 ? 2 : 1;
+    time_t now = time(nullptr);
+    tm u;
+    gmtime_r(&now, &u);
+    int off = (t.tm_hour - u.tm_hour) * 60 + t.tm_min - u.tm_min;  // local - UTC, minutes
+    float tz = (off > 720 ? off - 1440 : off < -720 ? off + 1440 : off) / 60.f;
     int r = sunEvent(t.tm_yday, true, tz), s = sunEvent(t.tm_yday, false, tz);
     if (r >= 0 && s >= 0) sunrise = r, sunset = s;
     sunDay = t.tm_yday;
@@ -234,7 +241,7 @@ void setup() {
   WiFi.setHostname("ambiled");
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   WiFi.setTxPower(WIFI_POWER_8_5dBm);  // C3 SuperMini antenna won't associate at full power
-  configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
+  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com");
 
   server.on("/", [] { server.send(200, "text/html", UI); });
   server.on("/state", sendState);
