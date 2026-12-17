@@ -32,6 +32,7 @@ struct Settings {
   uint8_t stayOn = 1, offAfter = 0, nightOff = 1;
   uint16_t offAfterMin = 60, nightOffMin = 0;
   uint32_t morning = 0xFFFEFA, evening = 0xFF9000;  // ~6500 K / ~2100 K without blue
+  uint8_t offBefore = 1, offBeforeH = 8;
   // append-only: older saved blobs load as a prefix, new fields keep defaults
 } S;
 
@@ -55,6 +56,7 @@ bool timeValid(tm &t) {
 float nowMinutes(tm &t) { return t.tm_hour * 60 + t.tm_min + t.tm_sec / 60.f; }
 
 int alarmTime() { return S.alarmAuto ? sunrise : S.alarmMin; }
+int offBeforeTime() { return (alarmTime() - S.offBeforeH * 60 + 1440) % 1440; }
 
 void save() { prefs.putBytes("s", &S, sizeof S); }
 
@@ -73,16 +75,17 @@ String hhmm(int m) {
 void sendState() {
   tm t;
   bool ok = timeValid(t);
-  char b[768];
+  char b[1024];
   snprintf(b, sizeof b,
            "{\"on\":%d,\"bri\":%d,\"auto\":%d,\"color\":\"%06lx\",\"anim\":\"%s\","
            "\"alarm\":%d,\"alarmAuto\":%d,\"alarmTime\":\"%s\",\"ramp\":%d,"
            "\"stayOn\":%d,\"offAfter\":%d,\"offAfterMin\":%d,\"nightOff\":%d,\"nightOffTime\":\"%s\","
+           "\"offBefore\":%d,\"offBeforeH\":%d,\"offBeforeTime\":\"%s\","
            "\"synced\":%d,\"time\":\"%s\",\"sunrise\":\"%s\",\"sunset\":\"%s\","
            "\"nextAlarm\":\"%s\",\"alarmActive\":%d,\"morning\":\"%06lx\",\"evening\":\"%06lx\",\"mix\":%d}",
            S.on, S.bri, S.autoColor, (unsigned long)S.color, ANIMS[S.anim], S.alarm, S.alarmAuto,
            hhmm(S.alarmMin).c_str(), S.ramp, S.stayOn, S.offAfter, S.offAfterMin, S.nightOff,
-           hhmm(S.nightOffMin).c_str(), ok, ok ? hhmm(t.tm_hour * 60 + t.tm_min).c_str() : "--:--",
+           hhmm(S.nightOffMin).c_str(), S.offBefore, S.offBeforeH, hhmm(offBeforeTime()).c_str(), ok, ok ? hhmm(t.tm_hour * 60 + t.tm_min).c_str() : "--:--",
            hhmm(sunrise).c_str(), hhmm(sunset).c_str(), hhmm(alarmTime()).c_str(), alarmActive,
            (unsigned long)S.morning, (unsigned long)S.evening,
            (int)lroundf(100 * autoMix(ok ? t.tm_hour * 60 + t.tm_min : 720, sunset)));
@@ -117,6 +120,8 @@ void handleSet() {
   if (has("offAfterMin")) S.offAfterMin = constrain(num("offAfterMin"), 1, 600);
   if (has("nightOff")) S.nightOff = num("nightOff") != 0;
   if (has("nightOffTime") && parseHHMM(server.arg("nightOffTime")) >= 0) S.nightOffMin = parseHHMM(server.arg("nightOffTime"));
+  if (has("offBefore")) S.offBefore = num("offBefore") != 0;
+  if (has("offBeforeH")) S.offBeforeH = constrain(num("offBeforeH"), 1, 16);
   alarmActive = false;  // any interaction ends a running alarm
   save();
   sendState();
@@ -158,11 +163,16 @@ void render() {
   }
   int m = ok ? t.tm_hour * 60 + t.tm_min : 720;
   float p = ok ? updateAlarm(t) : -1;
-  static int nightOffDay = -1;
-  if (ok && S.nightOff && m == S.nightOffMin && nightOffDay != t.tm_yday) {
-    nightOffDay = t.tm_yday;
-    if (S.on) S.on = 0, save();
-  }
+  // scheduled turn-offs fire once per day; turning back on afterwards sticks
+  auto offAt = [&](bool enabled, int minute, int &doneDay) {
+    if (ok && enabled && m == minute && doneDay != t.tm_yday) {
+      doneDay = t.tm_yday;
+      if (S.on) S.on = 0, save();
+    }
+  };
+  static int nightOffDay = -1, beforeOffDay = -1;
+  offAt(S.nightOff, S.nightOffMin, nightOffDay);
+  offAt(S.offBefore && S.alarm, offBeforeTime(), beforeOffDay);
   if (ok && autoOffPending && S.offAfter && m >= alarmTarget + S.offAfterMin) {
     autoOffPending = false;
     S.on = 0;

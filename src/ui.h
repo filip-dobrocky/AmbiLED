@@ -32,21 +32,23 @@ input[type=range]{flex:1}button{font-size:1.1em;width:100%;padding:12px;border-r
 <fieldset><legend>Evening</legend>
 <label>Turn off at night <input type="checkbox" id="nightOff"></label>
 <label>Time <input type="time" id="nightOffTime"></label>
+<label>Turn off before wake-up <input type="checkbox" id="offBefore"></label>
+<label>&hellip; hours before <input type="number" id="offBeforeH" min="1" max="16" style="width:5em"></label>
 </fieldset>
 <div id="st"></div>
 <script>
 const $=id=>document.getElementById(id);let S={};
 function show(s){S=s;
  $('power').textContent=s.on?'Turn off':'Turn on';$('power').style.background=s.on?'#fc8':'#444';
- for(const k of['bri','anim','alarmTime','ramp','offAfterMin','nightOffTime'])if(document.activeElement!==$(k))$(k).value=s[k];
+ for(const k of['bri','anim','alarmTime','ramp','offAfterMin','nightOffTime','offBeforeH'])if(document.activeElement!==$(k))$(k).value=s[k];
  for(const k of['color','morning','evening'])if(document.activeElement!==$(k))$(k).value='#'+s[k];
- for(const k of['auto','alarm','alarmAuto','stayOn','offAfter','nightOff'])$(k).checked=!!s[k];
- $('color').disabled=!!s.auto;$('morning').disabled=$('evening').disabled=!s.auto;$('alarmTime').disabled=!!s.alarmAuto;$('offAfter').disabled=!s.stayOn;$('offAfterMin').disabled=!(s.stayOn&&s.offAfter);$('nightOffTime').disabled=!s.nightOff;
+ for(const k of['auto','alarm','alarmAuto','stayOn','offAfter','nightOff','offBefore'])$(k).checked=!!s[k];
+ $('color').disabled=!!s.auto;$('morning').disabled=$('evening').disabled=!s.auto;$('alarmTime').disabled=!!s.alarmAuto;$('offAfter').disabled=!s.stayOn;$('offAfterMin').disabled=!(s.stayOn&&s.offAfter);$('nightOffTime').disabled=!s.nightOff;$('offBefore').disabled=!s.alarm;$('offBeforeH').disabled=!(s.alarm&&s.offBefore);
  $('st').innerHTML=(s.synced?'Time '+s.time:'Time not synced')+(s.auto?' &middot; '+s.mix+'% morning':'')+'<br>Sunrise '+s.sunrise+
-  ' &middot; sunset '+s.sunset+'<br>'+(s.alarmActive?'<b>Wake-up running</b>':s.alarm?'Next wake-up '+s.nextAlarm:'Wake-up off');}
+  ' &middot; sunset '+s.sunset+'<br>'+(s.alarmActive?'<b>Wake-up running</b>':s.alarm?'Next wake-up '+s.nextAlarm+(s.offBefore?', lights off at '+s.offBeforeTime:''):'Wake-up off');}
 const set=q=>fetch('/set?'+q,{method:'POST'}).then(r=>r.json()).then(show);
 const val=e=>e.type=='checkbox'?+e.checked:encodeURIComponent(e.value);
-for(const k of['bri','auto','color','morning','evening','anim','alarm','alarmAuto','alarmTime','ramp','stayOn','offAfter','offAfterMin','nightOff','nightOffTime'])
+for(const k of['bri','auto','color','morning','evening','anim','alarm','alarmAuto','alarmTime','ramp','stayOn','offAfter','offAfterMin','nightOff','nightOffTime','offBefore','offBeforeH'])
  $(k).addEventListener('change',e=>set(k+'='+val(e.target)));
 let pt=0;for(const k of['color','morning','evening'])$(k).addEventListener('input',e=>{const n=Date.now();
  if(n-pt>80){pt=n;fetch('/set?preview='+e.target.value.slice(1),{method:'POST'})}});
